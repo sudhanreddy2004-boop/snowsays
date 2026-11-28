@@ -1,0 +1,9 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
+export default function Register() {
+ const {register}=useAuth(); const navigate=useNavigate(); const [name,setName]=useState(''); const [email,setEmail]=useState(''); const [password,setPassword]=useState(''); const [confirmPassword,setConfirmPassword]=useState(''); const [error,setError]=useState('');
+ const submit=async(e:FormEvent)=>{e.preventDefault();setError('');if(password!==confirmPassword){setError('Passwords do not match.');return;}try{await register(name,email,password,confirmPassword);navigate('/dashboard')}catch(err:unknown){setError(err instanceof Error?err.message:'Registration failed.')}};
+ return <div className="max-w-md mx-auto px-4 py-16"><div className="bg-white rounded-2xl border shadow-sm p-8"><h1 className="text-3xl font-bold">Create account</h1>{error&&<p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}<form onSubmit={submit} className="mt-6 space-y-4">{[['Full name','text',name,setName],['Email','email',email,setEmail],['Password','password',password,setPassword],['Confirm password','password',confirmPassword,setConfirmPassword]].map(([label,type,value,set])=>{const setter=set as (value:string)=>void;return <label key={String(label)} className="block text-sm font-medium">{String(label)}<input required type={String(type)} value={String(value)} onChange={e=>setter(e.target.value)} className="mt-1 w-full rounded-xl border px-4 py-3"/></label>})}<button className="w-full rounded-xl bg-blue-600 py-3 font-semibold text-white">Create Account</button></form><p className="mt-5 text-center text-sm text-slate-500">Already registered? <Link className="text-blue-600 font-semibold" to="/login">Sign in</Link></p></div></div>;
+}
