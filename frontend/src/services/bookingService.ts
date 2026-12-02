@@ -4,10 +4,15 @@ import type { ApiResponse, Hold, Booking } from '../types';
 export const bookingService = {
   // ── Holds ────────────────────────────────────────────────────────────────
 
-  async createHold(eventId: string, quantity: number): Promise<{ hold: Hold }> {
+  async createHold(
+    eventId: string,
+    quantity: number,
+    seatNumbers?: string[]
+  ): Promise<{ hold: Hold }> {
     const res = await api.post<ApiResponse<{ hold: Hold }>>('/api/holds', {
       event_id: eventId,
       quantity,
+      ...(seatNumbers && seatNumbers.length > 0 ? { seat_numbers: seatNumbers } : {}),
     });
     return res.data.data;
   },

@@ -7,12 +7,13 @@ import { createEventSchema } from '../validators/event.validator';
 
 const router = Router();
 
-// Public routes — anyone can browse events.
-router.get('/',          eventController.listAll);
-router.get('/:id',       eventController.getById);
-router.get('/:id/availability', eventController.getAvailability);
+// Public routes — anyone can browse trips / events and seat maps.
+router.get('/',                  eventController.listAll);
+router.get('/:id',               eventController.getById);
+router.get('/:id/availability',  eventController.getAvailability);
+router.get('/:id/seats',         eventController.getSeats);
 
-// Protected organizer route — only ORGANIZER role can create events.
+// Protected organizer route — only ORGANIZER role can create trips / events.
 router.post(
   '/',
   authenticate,
@@ -21,7 +22,7 @@ router.post(
   eventController.create
 );
 
-// Organizer's own events (authenticated).
+// Organizer's own trips / events (authenticated).
 router.get(
   '/organizer/my-events',
   authenticate,

@@ -12,11 +12,12 @@ export const bookingController = {
 
   async createHold(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { event_id, quantity } = req.body as CreateHoldInput;
+      const { event_id, quantity, seat_numbers } = req.body as CreateHoldInput;
       const result = await holdService.createHold({
         userId: req.user!.userId,
         eventId: event_id,
         quantity,
+        seatNumbers: seat_numbers,
       });
       res.status(201).json({ success: true, data: result });
     } catch (err) {

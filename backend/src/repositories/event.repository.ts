@@ -13,13 +13,20 @@ export interface Event {
   location: string;
   event_date: Date;
   capacity: number;
+  category: string;
+  origin_city: string | null;
+  destination_city: string | null;
+  bus_type: string | null;
+  boarding_point: string | null;
+  dropping_point: string | null;
+  price_inr: number;
   created_at: Date;
   updated_at: Date;
 }
 
 export const eventRepository = {
   /**
-   * Creates a new event owned by the given organizer.
+   * Creates a new event / bus trip owned by the given organizer.
    */
   async create(data: {
     organizerId: string;
@@ -28,10 +35,20 @@ export const eventRepository = {
     location: string;
     eventDate: string;
     capacity: number;
+    category?: string;
+    originCity?: string;
+    destinationCity?: string;
+    busType?: string;
+    boardingPoint?: string;
+    droppingPoint?: string;
+    priceInr?: number;
   }): Promise<Event> {
     const { rows } = await query<Event>(`
-      INSERT INTO events (organizer_id, name, description, location, event_date, capacity)
-      VALUES ($1, $2, $3, $4, $5, $6)
+      INSERT INTO events (
+        organizer_id, name, description, location, event_date, capacity,
+        category, origin_city, destination_city, bus_type, boarding_point, dropping_point, price_inr
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
       RETURNING *
     `, [
       data.organizerId,
@@ -40,6 +57,13 @@ export const eventRepository = {
       data.location,
       data.eventDate,
       data.capacity,
+      data.category ?? 'BUS',
+      data.originCity ?? null,
+      data.destinationCity ?? null,
+      data.busType ?? null,
+      data.boardingPoint ?? null,
+      data.droppingPoint ?? null,
+      data.priceInr ?? 499,
     ]);
     return rows[0];
   },

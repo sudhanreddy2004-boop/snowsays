@@ -11,6 +11,7 @@ export interface Booking {
   event_id: string;
   hold_id: string;
   quantity: number;
+  seat_numbers: string[] | null;
   status: 'CONFIRMED' | 'CANCELLED';
   created_at: Date;
   updated_at: Date;
@@ -18,6 +19,13 @@ export interface Booking {
   event_name?: string;
   event_date?: Date;
   location?: string;
+  origin_city?: string | null;
+  destination_city?: string | null;
+  bus_type?: string | null;
+  boarding_point?: string | null;
+  dropping_point?: string | null;
+  price_inr?: number;
+  category?: string;
 }
 
 export const bookingRepository = {
@@ -32,13 +40,20 @@ export const bookingRepository = {
       eventId: string;
       holdId: string;
       quantity: number;
+      seatNumbers?: string[] | null;
     }
   ): Promise<Booking> {
     const result = await client.query<Booking>(`
-      INSERT INTO bookings (user_id, event_id, hold_id, quantity)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO bookings (user_id, event_id, hold_id, quantity, seat_numbers)
+      VALUES ($1, $2, $3, $4, $5)
       RETURNING *
-    `, [data.userId, data.eventId, data.holdId, data.quantity]);
+    `, [
+      data.userId,
+      data.eventId,
+      data.holdId,
+      data.quantity,
+      data.seatNumbers && data.seatNumbers.length > 0 ? data.seatNumbers : null,
+    ]);
     return result.rows[0];
   },
 
@@ -67,17 +82,47 @@ export const bookingRepository = {
   },
 
   /**
-   * Returns all bookings for a user with event details joined.
+   * Returns all bookings for a user with event / bus details joined.
    */
   async findByUser(userId: string): Promise<Booking[]> {
     const { rows } = await query<Booking>(`
-      SELECT b.*, e.name AS event_name, e.event_date, e.location
+      SELECT
+        b.*,
+        e.name AS event_name,
+        e.event_date,
+        e.location,
+        e.origin_city,
+        e.destination_city,
+        e.bus_type,
+        e.boarding_point,
+        e.dropping_point,
+        e.price_inr,
+        e.category
       FROM bookings b
       JOIN events e ON e.id = b.event_id
       WHERE b.user_id = $1
       ORDER BY b.created_at DESC
     `, [userId]);
     return rows;
+  },
+
+  /**
+   * Returns confirmed bookings with seat numbers for an event (used inside locked tx).
+   */
+  async findConfirmedSeatsForEvent(
+    client: PoolClient,
+    eventId: string
+  ): Promise<Array<{ quantity: number; seat_numbers: string[] | null }>> {
+    const result = await client.query<{
+      quantity: number;
+      seat_numbers: string[] | null;
+    }>(`
+      SELECT quantity, seat_numbers
+      FROM bookings
+      WHERE event_id = $1
+        AND status = 'CONFIRMED'
+    `, [eventId]);
+    return result.rows;
   },
 
   /**

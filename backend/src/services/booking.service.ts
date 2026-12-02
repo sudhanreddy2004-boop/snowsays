@@ -59,6 +59,7 @@ export const bookingService = {
         eventId: hold.event_id,
         holdId: hold.id,
         quantity: hold.quantity,
+        seatNumbers: hold.seat_numbers ?? null,
       });
 
       await holdRepository.updateStatus(client, hold.id, 'CONFIRMED');

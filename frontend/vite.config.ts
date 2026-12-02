@@ -9,6 +9,7 @@ export default defineConfig({
     tailwindcss(),
   ],
   server: {
+    host: '127.0.0.1',
     port: 5173,
     // Proxy API requests to the backend during development.
     // This avoids CORS issues when running both servers locally.

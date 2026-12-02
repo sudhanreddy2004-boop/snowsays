@@ -1,5 +1,20 @@
 import api from './api';
-import type { ApiResponse, Event, AvailabilityData } from '../types';
+import type { ApiResponse, Event, AvailabilityData, SeatMapData } from '../types';
+
+export interface CreateEventPayload {
+  name: string;
+  description?: string;
+  location: string;
+  event_date: string;
+  capacity: number;
+  category?: 'BUS' | 'CONCERT' | 'WORKSHOP' | 'SEMINAR';
+  origin_city?: string;
+  destination_city?: string;
+  bus_type?: string;
+  boarding_point?: string;
+  dropping_point?: string;
+  price_inr?: number;
+}
 
 export const eventService = {
   async getAll(): Promise<Event[]> {
@@ -17,13 +32,12 @@ export const eventService = {
     return res.data.data;
   },
 
-  async create(data: {
-    name: string;
-    description?: string;
-    location: string;
-    event_date: string;
-    capacity: number;
-  }): Promise<Event> {
+  async getSeatMap(id: string): Promise<SeatMapData> {
+    const res = await api.get<ApiResponse<SeatMapData>>(`/api/events/${id}/seats`);
+    return res.data.data;
+  },
+
+  async create(data: CreateEventPayload): Promise<Event> {
     const res = await api.post<ApiResponse<Event>>('/api/events', data);
     return res.data.data;
   },

@@ -14,10 +14,22 @@ export interface Hold {
   user_id: string;
   event_id: string;
   quantity: number;
+  seat_numbers: string[] | null;
   status: 'ACTIVE' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED';
   expires_at: Date;
   created_at: Date;
   updated_at: Date;
+  // Joined fields:
+  event_name?: string;
+  event_date?: Date;
+  location?: string;
+  origin_city?: string | null;
+  destination_city?: string | null;
+  bus_type?: string | null;
+  boarding_point?: string | null;
+  dropping_point?: string | null;
+  price_inr?: number;
+  category?: string;
 }
 
 export const holdRepository = {
@@ -27,13 +39,24 @@ export const holdRepository = {
    */
   async create(
     client: PoolClient,
-    data: { userId: string; eventId: string; quantity: number }
+    data: {
+      userId: string;
+      eventId: string;
+      quantity: number;
+      seatNumbers?: string[] | null;
+    }
   ): Promise<Hold> {
     const result = await client.query<Hold>(`
-      INSERT INTO holds (user_id, event_id, quantity, expires_at)
-      VALUES ($1, $2, $3, NOW() + INTERVAL '1 minute' * $4)
+      INSERT INTO holds (user_id, event_id, quantity, seat_numbers, expires_at)
+      VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 minute' * $5)
       RETURNING *
-    `, [data.userId, data.eventId, data.quantity, config.holdTtlMinutes]);
+    `, [
+      data.userId,
+      data.eventId,
+      data.quantity,
+      data.seatNumbers && data.seatNumbers.length > 0 ? data.seatNumbers : null,
+      config.holdTtlMinutes,
+    ]);
     return result.rows[0];
   },
 
@@ -64,7 +87,18 @@ export const holdRepository = {
    */
   async findActiveByUser(userId: string): Promise<Hold[]> {
     const { rows } = await query<Hold>(`
-      SELECT h.*, e.name as event_name, e.event_date, e.location
+      SELECT
+        h.*,
+        e.name AS event_name,
+        e.event_date,
+        e.location,
+        e.origin_city,
+        e.destination_city,
+        e.bus_type,
+        e.boarding_point,
+        e.dropping_point,
+        e.price_inr,
+        e.category
       FROM holds h
       JOIN events e ON e.id = h.event_id
       WHERE h.user_id = $1
@@ -80,13 +114,45 @@ export const holdRepository = {
    */
   async findAllByUser(userId: string): Promise<Hold[]> {
     const { rows } = await query<Hold>(`
-      SELECT h.*, e.name as event_name, e.event_date, e.location
+      SELECT
+        h.*,
+        e.name AS event_name,
+        e.event_date,
+        e.location,
+        e.origin_city,
+        e.destination_city,
+        e.bus_type,
+        e.boarding_point,
+        e.dropping_point,
+        e.price_inr,
+        e.category
       FROM holds h
       JOIN events e ON e.id = h.event_id
       WHERE h.user_id = $1
       ORDER BY h.created_at DESC
     `, [userId]);
     return rows;
+  },
+
+  /**
+   * Returns active holds with seat numbers for an event (used inside locked tx).
+   */
+  async findActiveSeatsForEvent(
+    client: PoolClient,
+    eventId: string
+  ): Promise<Array<{ user_id: string; quantity: number; seat_numbers: string[] | null }>> {
+    const result = await client.query<{
+      user_id: string;
+      quantity: number;
+      seat_numbers: string[] | null;
+    }>(`
+      SELECT user_id, quantity, seat_numbers
+      FROM holds
+      WHERE event_id = $1
+        AND status = 'ACTIVE'
+        AND expires_at > NOW()
+    `, [eventId]);
+    return result.rows;
   },
 
   /**

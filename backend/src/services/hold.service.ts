@@ -6,6 +6,11 @@
  * on the event row. This serializes all seat allocations for an event —
  * only one transaction can hold the event lock at a time.
  *
+ * Seat-Level Locking:
+ * When specific seat_numbers (e.g. ['1A', '1B']) are requested from the
+ * interactive bus seat map, we verify none of those exact seats are held
+ * or booked inside the locked transaction.
+ *
  * G2 — AUTOMATIC HOLD EXPIRATION:
  * Holds expire after HOLD_TTL_MINUTES (default 2 minutes).
  * Lazy expiration runs at the start of each allocation check.
@@ -14,8 +19,10 @@
 import { withTransaction } from '../config/database';
 import { eventRepository } from '../repositories/event.repository';
 import { holdRepository } from '../repositories/hold.repository';
+import { bookingRepository } from '../repositories/booking.repository';
 import { availabilityService } from './availability.service';
 import { ApiError } from '../utils/ApiError';
+import { generateSeatLabels } from '../utils/seatMap';
 
 export const holdService = {
   /**
@@ -26,30 +33,27 @@ export const holdService = {
    *   2. Lock event row (SELECT FOR UPDATE)
    *   3. Expire overdue holds for this event (lazy expiration)
    *   4. Calculate available seats
-   *   5. Check if requested quantity is available
-   *   6. Insert hold
+   *   5. Check if requested quantity & specific seat_numbers are available
+   *   6. Insert hold with seat_numbers
    *   7. Commit
    */
   async createHold(data: {
     userId: string;
     eventId: string;
     quantity: number;
+    seatNumbers?: string[];
   }) {
     return withTransaction(async (client) => {
       // Step 2: Lock the event row. This is the key to no-overselling.
-      // Any other transaction trying to allocate seats for this event
-      // will block here until we commit or rollback.
       const event = await eventRepository.lockForUpdate(client, data.eventId);
       if (!event) {
-        throw ApiError.notFound('Event not found.');
+        throw ApiError.notFound('Event or bus trip not found.');
       }
 
-      // Step 3: Expire any holds that have passed their TTL.
-      // We do this BEFORE calculating availability so expired seats
-      // are immediately released back into the pool.
+      // Step 3: Expire any holds that have passed their TTL before checking seats.
       await holdRepository.expireOverdueForEvent(client, data.eventId);
 
-      // Steps 4–5: Calculate availability and check if seats are available.
+      // Step 4: Calculate availability and check total capacity.
       const availability = await availabilityService.calculate(
         client,
         data.eventId,
@@ -62,20 +66,72 @@ export const holdService = {
         );
       }
 
+      // Step 5: Seat-level validation & locking.
+      const validLabels = generateSeatLabels(event.capacity);
+      const validSet = new Set(validLabels);
+
+      const activeHolds = await holdRepository.findActiveSeatsForEvent(client, data.eventId);
+      const confirmedBookings = await bookingRepository.findConfirmedSeatsForEvent(client, data.eventId);
+
+      const takenSeats = new Set<string>();
+      for (const h of activeHolds) {
+        for (const s of h.seat_numbers ?? []) takenSeats.add(s);
+      }
+      for (const b of confirmedBookings) {
+        for (const s of b.seat_numbers ?? []) takenSeats.add(s);
+      }
+
+      let assignedSeats: string[] | null = null;
+
+      if (data.seatNumbers && data.seatNumbers.length > 0) {
+        const normalized = data.seatNumbers.map((s) => s.trim().toUpperCase());
+
+        // Validate every requested seat belongs to this bus/event capacity.
+        const invalidSeats = normalized.filter((s) => !validSet.has(s));
+        if (invalidSeats.length > 0) {
+          throw ApiError.badRequest(
+            `Invalid seat number(s): ${invalidSeats.join(', ')}.`
+          );
+        }
+
+        // Check for concurrent or existing double-booking of the exact same seat.
+        const conflicts = normalized.filter((s) => takenSeats.has(s));
+        if (conflicts.length > 0) {
+          throw ApiError.conflict(
+            `Seat(s) ${conflicts.join(', ')} are already held or booked. Please choose other seats.`
+          );
+        }
+
+        assignedSeats = normalized;
+      } else {
+        // Auto-assign next available seat labels when caller omits seat_numbers.
+        const freeLabels = validLabels.filter((label) => !takenSeats.has(label));
+        if (freeLabels.length >= data.quantity) {
+          assignedSeats = freeLabels.slice(0, data.quantity);
+        }
+      }
+
       // Step 6: Insert the hold.
       const hold = await holdRepository.create(client, {
         userId: data.userId,
         eventId: data.eventId,
         quantity: data.quantity,
+        seatNumbers: assignedSeats,
       });
 
+      const updatedAvailability = await availabilityService.calculate(
+        client,
+        data.eventId,
+        event.capacity
+      );
+
       // Step 7: Transaction commits automatically via withTransaction().
-      return { hold, availability };
+      return { hold, availability: updatedAvailability };
     });
   },
 
   /**
-   * Returns all active holds for a user (for the "My Holds" page).
+   * Returns all holds for a user (for the "My Holds" page).
    */
   async getUserHolds(userId: string) {
     return holdRepository.findAllByUser(userId);
@@ -85,28 +141,23 @@ export const holdService = {
    * Cancels a hold.
    *
    * G4: We verify that the hold belongs to the requesting user.
-   * Uses an event lock to maintain consistency with availability calculation.
    */
   async cancelHold(holdId: string, userId: string) {
     return withTransaction(async (client) => {
-      // Find and lock the hold row.
       const hold = await holdRepository.findByIdForUpdate(client, holdId);
 
       if (!hold) {
         throw ApiError.notFound('Hold not found.');
       }
 
-      // G4: Ownership check — the hold must belong to this user.
       if (hold.user_id !== userId) {
         throw ApiError.forbidden('You do not have permission to cancel this hold.');
       }
 
-      // Can only cancel ACTIVE holds.
       if (hold.status !== 'ACTIVE') {
         throw ApiError.conflict(`Cannot cancel a hold with status: ${hold.status}.`);
       }
 
-      // Lock the event row for consistent inventory.
       const event = await eventRepository.lockForUpdate(client, hold.event_id);
       if (!event) throw ApiError.notFound('Event not found.');
 
@@ -115,9 +166,7 @@ export const holdService = {
         throw ApiError.conflict('Your hold has expired.');
       }
 
-      // Update the hold status.
-      const updated = await holdRepository.updateStatus(client, holdId, 'CANCELLED');
-      return updated;
+      return holdRepository.updateStatus(client, holdId, 'CANCELLED');
     });
   },
 };
